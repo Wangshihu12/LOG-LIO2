@@ -663,33 +663,51 @@ M3D transformLiDARCovToWorld(Eigen::Vector3d &p_lidar, const esekfom::esekf<stat
     return COV_world;
 }
 
+// 准备点云映射所需的数据，将点云从LiDAR坐标系转换到世界坐标系，并计算相关属性
 void prepareMapping(const state_ikfom &state_point, const PointCloudXYZI::Ptr &input_cloud,
                     vector<pointWithCov>& pv_list)
 {
+    // 获取输入点云的大小
     int point_size = input_cloud->size();
+    // 调整输出列表大小，以匹配输入点云
     pv_list.resize(point_size);
 
+    // 计算LiDAR在世界坐标系中的位置
     V3D lid_pos = state_point.rot * state_point.offset_T_L_I + state_point.pos;
+    // 如果定义了MP_EN宏，启用OpenMP并行处理
 #ifdef MP_EN
     omp_set_num_threads(MP_PROC_NUM);
 #pragma omp parallel for
 #endif
     for (size_t i = 0; i < point_size; i++) {
+        // 获取当前点
         const PointType & p_c = input_cloud->points[i];
+        // 获取对应的输出点
         pointWithCov & pv = pv_list[i];
         // can be simplified
+        // 将点从LiDAR坐标系转换到世界坐标系
         pv.point = state_point.rot * (state_point.offset_R_L_I * p_c.getVector3fMap().cast<double>() + state_point.offset_T_L_I) + state_point.pos;
 
-        // normal
+        // 将法向量从LiDAR坐标系转换到世界坐标系
+        // 1. 获取点的法向量
+        // 2. 通过旋转矩阵转换到世界坐标系
+        // 3. 归一化法向量（确保长度为1）
         V3F normal_global(state_point.rot.cast<float>() * state_point.offset_R_L_I.cast<float>() * p_c.getNormalVector3fMap());
         pv.normal = normal_global.normalized();
 
 //        pv.cov_lidar = cov_measurement[i]; // cov in lidar frame
+
+        // 将LiDAR坐标系下的协方差转换到世界坐标系
         pv.cov = transformLiDARCovToWorld(pv.point, kf, cov_measurement[i]); // cov in world frame
 
+        // 计算从LiDAR到点的射线向量
         pv.ray = pv.point - lid_pos;
+        // 计算点到LiDAR的距离
         pv.p2lidar = pv.ray.norm();
+        // 归一化射线向量
         pv.ray.normalize();
+        // 计算切向协方差：角度协方差(转为弧度)的平方 * 距离的平方
+        // 随着距离增加，角度误差造成的位置偏差会平方增长
         pv.tangent_cov = pow(DEG2RAD(angle_cov), 2) * pv.p2lidar * pv.p2lidar;
     }
 }
